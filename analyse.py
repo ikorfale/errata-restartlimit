@@ -1,5 +1,5 @@
 """Read units/*.json, work out for each service whether systemd's start limit can stop an instant crash loop."""
-import json,glob,re,sys,os
+import json,glob,re,sys,os,csv
 from collections import Counter,defaultdict
 U={'us':1e-6,'usec':1e-6,'µs':1e-6,'ms':1e-3,'msec':1e-3,'':1,'s':1,'sec':1,'second':1,'seconds':1,'m':60,'min':60,'minute':60,'minutes':60,
    'h':3600,'hr':3600,'hour':3600,'hours':3600,'d':86400,'day':86400,'days':86400,'w':604800,'week':604800,'weeks':604800}
@@ -48,7 +48,7 @@ if __name__=='__main__':
         r['rs'],r['iv'],r['b']=model(r['o']); r['give']=total(r['rs'],r['o'],r['b'])
         off=r['iv']==0 or r['b']==0
         r['cls']='off' if off else 'unreachable' if r['give']>=r['iv'] else 'reachable'
-        r['head']=r['iv']/r['b']-r['rs'] if r['cls']=='reachable' else None
+        r['head']=(r['iv']-r['give'])/r['b'] if r['cls']=='reachable' else None   # longest life that is still stopped; give includes RestartSteps growth
     def rep(R,name):
         n=len(R);c=Counter(r['cls'] for r in R); print(f'\n{name}: {n}',{k:f'{v} ({100*v/n:.1f}%)' for k,v in c.items()}, 'never %.1f%%'%(100*(c['off']+c['unreachable'])/n))
         g=[r['give'] for r in R if r['cls']=='reachable']
@@ -67,3 +67,9 @@ if __name__=='__main__':
     nz=[r for r in touched if r['cls']=='unreachable']; print('\nset a limit that cannot fire:'); [print('  ',r['pkg'],r['unit'].split('/')[-1],{k:v for k,v in r['o'].items() if k!='Type'}) for r in nz]
     print('\nignored keys (wrong section/name):'); [print('  ',r['pkg'],r['unit'].split('/')[-1],r['bad']) for r in allr if r['bad']]
     json.dump([{k:v for k,v in r.items() if k!='text'} for r in R],open(os.path.dirname(os.path.abspath(__file__))+'/data/result.json','w'))
+    NAME={'reachable':'can stop','unreachable':'never stops','off':'limit off'}
+    with open(os.path.dirname(os.path.abspath(__file__))+'/services.csv','w',newline='') as f:
+        w=csv.writer(f,lineterminator='\n'); w.writerow('package source file scope restart restart_sec restart_steps restart_max_delay_sec limit_interval_s limit_burst sets_own_limit total_wait_s class longest_life_still_stopped_s'.split())
+        for r in R:
+            o=r['o']; w.writerow([r['pkg'],r['src'],r['unit'],r['scope'],o['Restart'],r['rs'],o.get('RestartSteps',''),span(o['RestartMaxDelaySec']) if o.get('RestartMaxDelaySec') else '',
+                r['iv'],r['b'],'yes' if {'StartLimitInterval','StartLimitBurst'}&set(o) else 'no',round(r['give'],3),NAME[r['cls']],'' if r['head'] is None else round(r['head'],3)])
